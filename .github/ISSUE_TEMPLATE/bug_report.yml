@@ -1,0 +1,140 @@
+name: Reporte de Bug
+description: Reportar un bug en AHS
+labels: ["bug", "status:needs-review"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## Antes de abrir un reporte de bug
+
+        Por favor lee [CONTRIBUTING.md](https://github.com/Aroca89/roca_shield/blob/main/CONTRIBUTING.md) para entender el flujo de trabajo basado en issues.
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Lista de verificación previa
+      options:
+        - label: He buscado en los issues existentes y esto no es un duplicado
+          required: true
+        - label: >
+            Entiendo que este issue necesita `status:approved` antes de que pueda abrir un PR.
+            NO voy a abrir un PR hasta que un mantenedor apruebe este issue.
+          required: true
+
+  - type: textarea
+    id: bug_description
+    attributes:
+      label: Descripción del bug
+      description: Una descripción clara y concisa de cuál es el bug.
+      placeholder: "Cuando ejecuto `ahs run`, ocurre..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps_to_reproduce
+    attributes:
+      label: Pasos para reproducir
+      description: Pasos exactos para reproducir el comportamiento.
+      placeholder: |
+        1. Ejecutar `ahs install` en un repositorio
+        2. Preparar un archivo con `git add file.sh`
+        3. Ejecutar `git commit -m "test"`
+        4. Ver error: ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_behavior
+    attributes:
+      label: Comportamiento esperado
+      description: Qué esperabas que ocurriera.
+      placeholder: AHS debería...
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual_behavior
+    attributes:
+      label: Comportamiento actual
+      description: Qué ocurrió en realidad.
+      placeholder: |
+        ```
+        pegar la salida real o el error aquí
+        ```
+    validations:
+      required: true
+
+  - type: markdown
+    attributes:
+      value: "## Entorno"
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Sistema operativo
+      options:
+        - macOS
+        - Linux (Ubuntu/Debian)
+        - Linux (Arch/Manjaro)
+        - Linux (Fedora/RHEL)
+        - Linux (Otro)
+        - Windows (Git Bash)
+        - Windows (WSL)
+    validations:
+      required: true
+
+  - type: input
+    id: ahs_version
+    attributes:
+      label: Versión de AHS
+      description: Ejecuta `ahs version` y pega la salida aquí.
+      placeholder: "ej. 1.0.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: shell
+    attributes:
+      label: Shell
+      options:
+        - bash
+        - zsh
+        - fish
+        - Otro
+    validations:
+      required: true
+
+  - type: dropdown
+    id: ai_provider
+    attributes:
+      label: Proveedor de IA
+      description: ¿Qué proveedor de IA estabas usando cuando ocurrió el bug?
+      options:
+        - Claude
+        - Gemini
+        - Codex
+        - OpenCode
+        - Ollama
+        - LM Studio
+        - GitHub Models
+        - Otro
+    validations:
+      required: true
+
+  - type: textarea
+    id: relevant_logs
+    attributes:
+      label: Logs relevantes
+      description: Pega cualquier salida de log relevante. Se formateará automáticamente como shell.
+      render: shell
+    validations:
+      required: false
+
+  - type: textarea
+    id: additional_context
+    attributes:
+      label: Contexto adicional
+      description: Añade cualquier otro contexto sobre el problema aquí (capturas de pantalla, archivos de configuración, etc.).
+    validations:
+      required: false

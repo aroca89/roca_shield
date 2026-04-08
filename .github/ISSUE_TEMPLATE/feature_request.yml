@@ -1,0 +1,83 @@
+name: Solicitud de funcionalidad
+description: Sugerir una nueva funcionalidad o mejora para AHS
+labels: ["enhancement", "status:needs-review"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## Antes de abrir una solicitud de funcionalidad
+
+        Por favor lee [CONTRIBUTING.md](https://github.com/Aroca89/roca_shield/blob/main/CONTRIBUTING.md) para entender el flujo de trabajo basado en issues.
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Lista de verificación previa
+      options:
+        - label: He buscado en los issues existentes y esta funcionalidad no ha sido solicitada antes
+          required: true
+        - label: >
+            Entiendo que este issue necesita `status:approved` antes de que pueda abrir un PR.
+            NO voy a abrir un PR hasta que un mantenedor apruebe este issue.
+          required: true
+
+  - type: textarea
+    id: problem_description
+    attributes:
+      label: Descripción del problema
+      description: ¿Qué problema resuelve esta funcionalidad? ¿Cuál es la limitación actual?
+      placeholder: "Actualmente, AHS no soporta... Esto dificulta..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposed_solution
+    attributes:
+      label: Solución propuesta
+      description: Describe la solución que te gustaría. Incluye un ejemplo de uso si es posible.
+      placeholder: |
+        ```bash
+        # Ejemplo de la funcionalidad propuesta
+        ahs run --new-flag value
+
+        # O nuevo comando
+        ahs new-command [options]
+        ```
+    validations:
+      required: true
+
+  - type: dropdown
+    id: affected_area
+    attributes:
+      label: Área afectada
+      description: ¿A qué parte de AHS se relaciona esta funcionalidad?
+      options:
+        - CLI (commands, flags)
+        - Hooks (install, uninstall, markers)
+        - Providers (Claude, Gemini, Codex, Ollama, LM Studio, GitHub Models)
+        - Cache System
+        - CI Mode
+        - PR Mode
+        - Configuration (.ahs file)
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives_considered
+    attributes:
+      label: Alternativas consideradas
+      description: ¿Has considerado algún enfoque alternativo o solución temporal?
+      placeholder: "También consideré... pero no funciona porque..."
+    validations:
+      required: false
+
+  - type: textarea
+    id: additional_context
+    attributes:
+      label: Contexto adicional
+      description: Añade cualquier otro contexto, capturas de pantalla o referencias sobre la solicitud de funcionalidad aquí.
+    validations:
+      required: false

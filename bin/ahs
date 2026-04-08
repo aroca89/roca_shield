@@ -1,0 +1,1203 @@
+#!/usr/bin/env bash
+
+# ============================================================================
+# AutomationHub Shield - Revisión de código con IA, agnóstico de proveedor
+# ============================================================================
+# Herramienta CLI independiente que valida archivos staged contra los
+# estándares de tu proyecto usando cualquier proveedor de IA
+# ============================================================================
+
+set -e
+
+VERSION="1.0.0"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LIB_DIR="$(dirname "$SCRIPT_DIR")/lib"
+
+# Cargar funciones de libreria
+# shellcheck source=lib/providers.sh
+source "$LIB_DIR/providers.sh"
+# shellcheck source=lib/cache.sh
+source "$LIB_DIR/cache.sh"
+# shellcheck source=lib/pr_mode.sh
+source "$LIB_DIR/pr_mode.sh"
+
+# ============================================================================
+# Manejo de senales - Limpieza al interrumpir
+# ============================================================================
+# Asegura salida limpia sin dejar el indice git corrupto
+# cuando el usuario presiona Ctrl+C o el proceso es terminado
+
+cleanup() {
+  local exit_code=$?
+  # Resetear colores del terminal
+  echo -e "\033[0m" 2>/dev/null || true
+  exit $exit_code
+}
+
+# Capturar senales para limpieza
+trap cleanup EXIT
+trap 'exit 130' INT   # Ctrl+C - exit with 128+2
+trap 'exit 143' TERM  # kill - exit with 128+15
+
+# Colors
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+CYAN='\033[0;36m'
+BOLD='\033[1m'
+NC='\033[0m' # No Color
+
+# OS detection
+detect_os() {
+  case "$(uname -s)" in
+    Darwin*)          echo "macos" ;;
+    MINGW*|MSYS*|CYGWIN*) echo "windows" ;;
+    *)                echo "linux" ;;
+  esac
+}
+AHS_OS=$(detect_os)
+
+# Valores por defecto
+DEFAULT_FILE_PATTERNS="*"
+DEFAULT_RULES_FILE="AGENTS.md"
+DEFAULT_STRICT_MODE="true"
+DEFAULT_TIMEOUT="300"  # 5 minutes - generous default for large reviews
+UPDATE_CHECK_REPO="Aroca89/roca_shield"
+
+# ============================================================================
+# Funciones auxiliares
+# ============================================================================
+
+# Check for newer version on GitHub (2s timeout, silent on failure)
+check_update() {
+  local latest_tag
+  latest_tag=$("${CURL_CMD:-curl}" -sf --max-time 2 \
+    -H "Accept: application/vnd.github+json" \
+    "https://api.github.com/repos/${UPDATE_CHECK_REPO}/releases/latest" \
+    2>/dev/null | grep -o '"tag_name":\s*"[^"]*"' | head -1 | grep -o 'v[^"]*') || return 0
+
+  local latest="${latest_tag#v}"
+  local current="$VERSION"
+
+  if [[ -z "$latest" || "$latest" == "$current" ]]; then
+    return 0
+  fi
+
+  # Semver comparison: split into major.minor.patch
+  local IFS='.'
+  # shellcheck disable=SC2206
+  local latest_parts=($latest)
+  # shellcheck disable=SC2206
+  local current_parts=($current)
+
+  local i
+  for i in 0 1 2; do
+    local l="${latest_parts[$i]:-0}"
+    local c="${current_parts[$i]:-0}"
+    if (( l > c )); then
+      echo -e "${YELLOW}  Actualizacion disponible: v${current} → v${latest}${NC}"
+      echo -e "${YELLOW}  Ejecuta install.sh de nuevo para actualizar${NC}"
+      return 0
+    elif (( l < c )); then
+      return 0
+    fi
+  done
+}
+
+print_banner() {
+  echo ""
+  echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+  echo -e "${CYAN}${BOLD}  AutomationHub Shield v${VERSION}${NC}"
+  echo -e "${CYAN}  Provider-agnostic code review using AI${NC}"
+  check_update
+  echo -e "${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+  echo ""
+}
+
+print_help() {
+  print_banner
+  echo -e "${BOLD}USO:${NC}"
+  echo "  ahs <command> [options]"
+  echo ""
+  echo -e "${BOLD}COMANDOS:${NC}"
+  echo "  run [--no-cache]  Ejecutar revision en archivos staged"
+  echo "  install           Instalar git pre-commit hook (por defecto)"
+  echo "  install --commit-msg"
+  echo "                    Instalar commit-msg hook (validacion de mensaje)"
+  echo "  uninstall         Eliminar git hooks del repo actual"
+  echo "  config            Mostrar configuracion actual"
+  echo "  init              Crear archivo .ahs de ejemplo"
+  echo "  cache clear       Limpiar cache del proyecto actual"
+  echo "  cache clear-all   Limpiar todos los datos en cache"
+  echo "  cache status      Mostrar estado del cache"
+  echo "  help              Mostrar esta ayuda"
+  echo "  version           Mostrar version"
+  echo ""
+  echo -e "${BOLD}OPCIONES DE EJECUCION:${NC}"
+  echo "  --no-cache        Forzar revision de todos los archivos, ignorando cache"
+  echo "  --ci              CI mode: review files changed in last commit (HEAD~1..HEAD)"
+  echo "                    Usar en GitLab CI, GitHub Actions, etc."
+  echo "  --pr-mode         PR mode: review all files changed in the full PR"
+  echo "                    Auto-detecta rama base (main/master/develop)"
+  echo "  --diff-only       With --pr-mode: send only diffs (faster, cheaper)"
+  echo ""
+  echo -e "${BOLD}CONFIGURATION:${NC}"
+  echo "  Create a ${CYAN}.ahs${NC} file in your project root or"
+  echo "  ${CYAN}~/.config/ahs/config${NC} for global settings."
+  echo ""
+  echo -e "${BOLD}OPCIONES DE CONFIGURACION:${NC}"
+  echo "  PROVIDER           Proveedor de IA (requerido)"
+  echo "                     Values: claude, gemini, codex, opencode, ollama:<model>, lmstudio[:model], github:<model>"
+  echo "  FILE_PATTERNS      Patrones de archivo a revisar (default: *)"
+  echo "                     Example: *.ts,*.tsx,*.js,*.jsx"
+  echo "  EXCLUDE_PATTERNS   Patrones a excluir de la revision"
+  echo "                     Example: *.test.ts,*.spec.ts,*.d.ts"
+  echo "  RULES_FILE         Archivo con reglas de revision (default: AGENTS.md)"
+  echo "  STRICT_MODE        Fallar si respuesta de IA es ambigua (default: true)"
+  echo "  TIMEOUT            Segundos max de espera por respuesta de IA (default: 300)"
+  echo "  PR_BASE_BRANCH     Base branch for --pr-mode (default: auto-detect)"
+  echo ""
+  echo -e "${BOLD}EJEMPLOS:${NC}"
+  echo "  ahs init               # Create sample config"
+  echo "  ahs install            # Install pre-commit hook (default)"
+  echo "  ahs install --commit-msg  # Install commit-msg hook"
+  echo "  ahs run                # Run review (with cache)"
+  echo "  ahs run --no-cache     # Run review (ignore cache)"
+  echo "  ahs run --ci           # Run review in CI (last commit)"
+  echo "  ahs run --pr-mode      # Review full PR changes"
+  echo "  ahs run --pr-mode --diff-only  # Review PR diffs only"
+  echo "  ahs cache status       # Show cache info"
+  echo ""
+  echo -e "${BOLD}VARIABLES DE ENTORNO:${NC}"
+  echo "  AHS_PROVIDER      Sobreescribir proveedor de config"
+  echo "  AHS_TIMEOUT       Sobreescribir timeout de config (segundos)"
+  echo ""
+}
+
+print_version() {
+  echo "ahs v${VERSION}"
+  check_update
+}
+
+log_info() {
+  echo -e "${BLUE}ℹ️  $1${NC}"
+}
+
+log_success() {
+  echo -e "${GREEN}✅ $1${NC}"
+}
+
+log_warning() {
+  echo -e "${YELLOW}⚠️  $1${NC}"
+}
+
+log_error() {
+  echo -e "${RED}❌ $1${NC}"
+}
+
+# ============================================================================
+# Carga de configuracion
+# ============================================================================
+
+load_config() {
+  # Resetear a valores por defecto
+  PROVIDER=""
+  FILE_PATTERNS="$DEFAULT_FILE_PATTERNS"
+  EXCLUDE_PATTERNS=""
+  RULES_FILE="$DEFAULT_RULES_FILE"
+  STRICT_MODE="$DEFAULT_STRICT_MODE"
+  TIMEOUT="$DEFAULT_TIMEOUT"
+  PR_BASE_BRANCH=""
+
+  # Cargar config global primero (platform-aware path)
+  if [[ -n "${APPDATA:-}" ]]; then
+    GLOBAL_CONFIG="${APPDATA}/ahs/config"
+  elif [[ -n "${XDG_CONFIG_HOME:-}" ]]; then
+    GLOBAL_CONFIG="${XDG_CONFIG_HOME}/ahs/config"
+  else
+    GLOBAL_CONFIG="$HOME/.config/ahs/config"
+  fi
+  if [[ -f "$GLOBAL_CONFIG" ]]; then
+    # shellcheck source=/dev/null
+    source "$GLOBAL_CONFIG"
+  fi
+
+  # Cargar config de proyecto (sobreescribe global)
+  PROJECT_CONFIG=".ahs"
+  if [[ -f "$PROJECT_CONFIG" ]]; then
+    # shellcheck source=/dev/null
+    source "$PROJECT_CONFIG"
+  fi
+
+  # Variables de entorno sobreescriben todo
+  if [[ -n "$AHS_PROVIDER" ]]; then
+    PROVIDER="$AHS_PROVIDER"
+  fi
+  if [[ -n "${AHS_TIMEOUT:-}" ]]; then
+    TIMEOUT="$AHS_TIMEOUT"
+  fi
+}
+
+# ============================================================================
+# Comandos
+# ============================================================================
+
+cmd_config() {
+  print_banner
+  load_config
+
+  echo -e "${BOLD}Configuracion actual:${NC}"
+  echo ""
+
+  # Check config sources (platform-aware path)
+  if [[ -n "${APPDATA:-}" ]]; then
+    GLOBAL_CONFIG="${APPDATA}/ahs/config"
+  elif [[ -n "${XDG_CONFIG_HOME:-}" ]]; then
+    GLOBAL_CONFIG="${XDG_CONFIG_HOME}/ahs/config"
+  else
+    GLOBAL_CONFIG="$HOME/.config/ahs/config"
+  fi
+  PROJECT_CONFIG=".ahs"
+
+  echo -e "${BOLD}Archivos de configuracion:${NC}"
+  if [[ -f "$GLOBAL_CONFIG" ]]; then
+    echo -e "  Global:  ${GREEN}$GLOBAL_CONFIG${NC}"
+  else
+    echo -e "  Global:  ${YELLOW}No encontrado${NC}"
+  fi
+
+  if [[ -f "$PROJECT_CONFIG" ]]; then
+    echo -e "  Project: ${GREEN}$PROJECT_CONFIG${NC}"
+  else
+    echo -e "  Project: ${YELLOW}No encontrado${NC}"
+  fi
+  echo ""
+
+  echo -e "${BOLD}Values:${NC}"
+  if [[ -n "$PROVIDER" ]]; then
+    echo -e "  PROVIDER:          ${GREEN}$PROVIDER${NC}"
+  else
+    echo -e "  PROVIDER:          ${RED}No configurado${NC}"
+  fi
+  echo -e "  FILE_PATTERNS:     ${CYAN}$FILE_PATTERNS${NC}"
+  if [[ -n "$EXCLUDE_PATTERNS" ]]; then
+    echo -e "  EXCLUDE_PATTERNS:  ${CYAN}$EXCLUDE_PATTERNS${NC}"
+  else
+    echo -e "  EXCLUDE_PATTERNS:  ${YELLOW}None${NC}"
+  fi
+  echo -e "  RULES_FILE:        ${CYAN}$RULES_FILE${NC}"
+  echo -e "  STRICT_MODE:       ${CYAN}$STRICT_MODE${NC}"
+  echo -e "  TIMEOUT:           ${CYAN}${TIMEOUT}s${NC}"
+  if [[ -n "${PR_BASE_BRANCH:-}" ]]; then
+    echo -e "  PR_BASE_BRANCH:    ${CYAN}$PR_BASE_BRANCH${NC}"
+  else
+    echo -e "  PR_BASE_BRANCH:    ${YELLOW}auto-detect${NC}"
+  fi
+  echo ""
+
+  # Check if rules file exists
+  if [[ -f "$RULES_FILE" ]]; then
+    echo -e "${BOLD}Archivo de reglas:${NC} ${GREEN}Found${NC}"
+  else
+    echo -e "${BOLD}Archivo de reglas:${NC} ${RED}No encontrado ($RULES_FILE)${NC}"
+  fi
+  echo ""
+}
+
+cmd_init() {
+  print_banner
+
+  PROJECT_CONFIG=".ahs"
+
+  if [[ -f "$PROJECT_CONFIG" ]]; then
+    log_warning "Ya existe el archivo de configuracion: $PROJECT_CONFIG"
+    read -rp "Sobreescribir? (y/N): " confirm
+    if [[ "$confirm" != "y" && "$confirm" != "Y" ]]; then
+      echo "Cancelado."
+      exit 0
+    fi
+  fi
+
+  cat > "$PROJECT_CONFIG" << 'EOF'
+# Configuracion de AutomationHub Shield
+# https://github.com/Aroca89/roca_shield
+
+# Proveedor de IA (requerido)
+# Opciones: claude, gemini, codex, opencode, ollama:<model>, lmstudio[:model], github:<model>
+# Ejemplos:
+#   PROVIDER="claude"
+#   PROVIDER="gemini"
+#   PROVIDER="codex"
+#   PROVIDER="opencode"
+#   PROVIDER="opencode:anthropic/claude-opus-4-5"
+#   PROVIDER="ollama:llama3.2"
+#   PROVIDER="ollama:codellama"
+#   PROVIDER="lmstudio"
+#   PROVIDER="lmstudio:qwen2.5-coder-7b-instruct"
+#   PROVIDER="github:gpt-4o"
+#   PROVIDER="github:deepseek-r1"
+PROVIDER="claude"
+
+# Patrones de archivo a incluir en revision (separados por coma)
+# Por defecto: * (todos los archivos)
+# Ejemplos:
+#   FILE_PATTERNS="*.ts,*.tsx"
+#   FILE_PATTERNS="*.py"
+#   FILE_PATTERNS="*.xaml,*.json,*.cs"
+FILE_PATTERNS="*.xaml,*.json,*.cs,*.py"
+
+# Patrones de archivo a excluir de la revision (separados por coma)
+# Por defecto: ninguno
+# Ejemplos:
+#   EXCLUDE_PATTERNS="*.test.ts,*.spec.ts"
+#   EXCLUDE_PATTERNS="*_test.py,*.mock.ts"
+EXCLUDE_PATTERNS="*.test.py,*_test.py,*.spec.ts"
+
+# Archivo con reglas de revision de codigo
+# Por defecto: AGENTS.md
+RULES_FILE="AGENTS.md"
+
+# Modo estricto: fallar si la respuesta de IA es ambigua
+# Por defecto: true
+STRICT_MODE="true"
+
+# Timeout en segundos para respuesta del proveedor de IA
+# Por defecto: 300 (5 minutos)
+# Aumentar para changesets grandes o conexiones lentas
+TIMEOUT="300"
+
+# Rama base para --pr-mode (auto-detecta main/master/develop si vacio)
+# Por defecto: auto-detect
+# PR_BASE_BRANCH="main"
+EOF
+
+  log_success "Archivo de configuracion creado: $PROJECT_CONFIG"
+  echo ""
+  log_info "Proximos pasos:"
+  echo "  1. Edita $PROJECT_CONFIG para configurar tu proveedor preferido"
+  echo "  2. Crea $DEFAULT_RULES_FILE con tus estandares de codigo"
+  echo "  3. Ejecuta: ahs install"
+  echo ""
+}
+
+# Markers for AHS hook section (used for clean install/uninstall)
+AHS_MARKER_START="# ======== AHS START ========"
+AHS_MARKER_END="# ======== AHS END ========"
+
+cmd_install() {
+  print_banner
+
+  # Check if we're in a git repo
+  if ! git rev-parse --git-dir > /dev/null 2>&1; then
+    log_error "No es un repositorio git"
+    exit 1
+  fi
+
+  # Parse arguments to determine hook type
+  local hook_type="pre-commit"  # default
+
+  for arg in "$@"; do
+    case "$arg" in
+      --commit-msg)
+        hook_type="commit-msg"
+        ;;
+    esac
+  done
+
+  # Use --git-path hooks to get the correct hooks directory
+  # This works correctly for both regular repos and worktrees:
+  # - Regular repo: returns .git/hooks
+  # - Worktree: returns the main repo's .git/hooks (where git actually looks)
+  HOOKS_DIR=$(git rev-parse --git-path hooks)
+  HOOK_PATH="$HOOKS_DIR/$hook_type"
+
+  # Ensure hooks directory exists (may not exist in fresh repos)
+  mkdir -p "$HOOKS_DIR"
+
+  # Determine the ahs run command based on hook type
+  # commit-msg hook receives the commit message file as $1, which AHS uses automatically
+  local ahs_run_cmd
+  if [[ "$hook_type" == "commit-msg" ]]; then
+    # shellcheck disable=SC2016 # We intentionally use single quotes - $1 expands when hook runs, not now
+    ahs_run_cmd='ahs run "$1" || exit 1'
+  else
+    ahs_run_cmd='ahs run || exit 1'
+  fi
+
+  # Verificar si el hook ya existe
+  if [[ -f "$HOOK_PATH" ]]; then
+    # Check if AHS is already installed (using markers)
+    if grep -q "$AHS_MARKER_START" "$HOOK_PATH"; then
+      log_warning "Hook de AutomationHub Shield ya instalado in $hook_type"
+      exit 0
+    fi
+
+    # Existing hook without AHS - insert with markers
+    log_info "Existing $hook_type hook found, adding AHS..."
+
+    # Build the AHS block
+    local ahs_block
+    ahs_block=$(printf '\n%s\n%s\n%s\n%s' \
+      "$AHS_MARKER_START" \
+      "# AutomationHub Shield - Code Review" \
+      "$ahs_run_cmd" \
+      "$AHS_MARKER_END")
+
+    # Check if hook ends with 'exit 0' or 'exit' (with optional whitespace)
+    # If so, insert AHS block before the final exit to ensure it runs
+    if grep -Eq '^[[:space:]]*exit[[:space:]]*[0-9]*[[:space:]]*$' "$HOOK_PATH"; then
+      # Find the last exit line and insert before it
+      local last_exit_line
+      last_exit_line=$(grep -n '^[[:space:]]*exit[[:space:]]*[0-9]*[[:space:]]*$' "$HOOK_PATH" | tail -1 | cut -d: -f1)
+
+      if [[ -n "$last_exit_line" ]]; then
+        # Insert AHS block before the last exit line
+        local temp_file
+        temp_file=$(mktemp)
+        {
+          head -n $((last_exit_line - 1)) "$HOOK_PATH"
+          echo "$ahs_block"
+          echo ""
+          tail -n +"$last_exit_line" "$HOOK_PATH"
+        } > "$temp_file"
+        mv "$temp_file" "$HOOK_PATH"
+        chmod +x "$HOOK_PATH"
+        log_success "Inserted AutomationHub Shield before exit in $hook_type hook: $HOOK_PATH"
+        echo ""
+        exit 0
+      fi
+    fi
+
+    # No exit statement found, append to end
+    echo "$ahs_block" >> "$HOOK_PATH"
+    log_success "Appended AutomationHub Shield to existing $hook_type hook: $HOOK_PATH"
+    echo ""
+    exit 0
+  fi
+
+  # Create new hook with markers
+  cat > "$HOOK_PATH" << EOF
+#!/usr/bin/env bash
+
+$AHS_MARKER_START
+# AutomationHub Shield - Code Review
+$ahs_run_cmd
+$AHS_MARKER_END
+EOF
+
+  chmod +x "$HOOK_PATH"
+  log_success "Installed $hook_type hook: $HOOK_PATH"
+  echo ""
+}
+
+cmd_uninstall() {
+  print_banner
+
+  # Check if we're in a git repo
+  if ! git rev-parse --git-dir > /dev/null 2>&1; then
+    log_error "No es un repositorio git"
+    exit 1
+  fi
+
+  # Use --git-path hooks to get the correct hooks directory
+  # This works correctly for both regular repos and worktrees
+  HOOKS_DIR=$(git rev-parse --git-path hooks)
+
+  local found_any=false
+
+  # Check both hook types
+  for hook_type in "pre-commit" "commit-msg"; do
+    local hook_path="$HOOKS_DIR/$hook_type"
+
+    if [[ -f "$hook_path" ]] && grep -q "ahs" "$hook_path"; then
+      found_any=true
+      uninstall_from_hook "$hook_path" "$hook_type"
+    fi
+  done
+
+  if [[ "$found_any" == false ]]; then
+    log_warning "Hook de AutomationHub Shield no encontrado"
+  fi
+
+  echo ""
+}
+
+# Helper function to uninstall AHS from a specific hook file
+uninstall_from_hook() {
+  local hook_path="$1"
+  local hook_name="$2"
+
+  # Check for AHS using markers first (new format)
+  if grep -q "$AHS_MARKER_START" "$hook_path"; then
+    # Remove content between markers (inclusive)
+    if [[ "$AHS_OS" == "macos" ]]; then
+      sed -i '' "/$AHS_MARKER_START/,/$AHS_MARKER_END/d" "$hook_path"
+    else
+      sed -i "/$AHS_MARKER_START/,/$AHS_MARKER_END/d" "$hook_path"
+    fi
+
+    # Check if file is now empty or only has shebang/whitespace
+    local remaining_content
+    remaining_content=$(grep -Ecv '^#!|^[[:space:]]*$' "$hook_path" || true)
+    if [[ "$remaining_content" -eq 0 ]]; then
+      rm "$hook_path"
+      log_success "Removed $hook_name hook (was AHS-only)"
+    else
+      log_success "Removed AutomationHub Shield from $hook_name hook"
+    fi
+    return
+  fi
+
+  # Legacy format: check if it's our hook only or mixed
+  if grep -q "^ahs run" "$hook_path" && [[ $(wc -l < "$hook_path") -le 6 ]]; then
+    # It's only our hook, remove the file
+    rm "$hook_path"
+    log_success "Removed $hook_name hook"
+  else
+    # Mixed hook, just remove our lines (legacy format)
+    if [[ "$AHS_OS" == "macos" ]]; then
+      sed -i '' '/# AutomationHub Shield/d' "$hook_path"
+      sed -i '' '/ahs run/d' "$hook_path"
+    else
+      sed -i '/# AutomationHub Shield/d' "$hook_path"
+      sed -i '/ahs run/d' "$hook_path"
+    fi
+    log_success "Removed AutomationHub Shield from $hook_name hook"
+  fi
+}
+
+cmd_cache() {
+  local subcommand="${1:-status}"
+
+  print_banner
+
+  case "$subcommand" in
+    clear)
+      clear_project_cache
+      log_success "Cache del proyecto limpiado"
+      echo ""
+      ;;
+    clear-all)
+      clear_all_cache
+      log_success "Todos los datos de cache limpiados"
+      echo ""
+      ;;
+    status)
+      load_config
+
+      local cache_dir
+      cache_dir=$(get_project_cache_dir)
+
+      echo -e "${BOLD}Estado del cache:${NC}"
+      echo ""
+
+      if [[ -z "$cache_dir" ]]; then
+        echo -e "  Project cache: ${YELLOW}No inicializado (not in a git repo?)${NC}"
+      elif [[ ! -d "$cache_dir" ]]; then
+        echo -e "  Project cache: ${YELLOW}No inicializado${NC}"
+      else
+        echo -e "  Directorio de cache: ${CYAN}$cache_dir${NC}"
+
+        # Check if cache is valid
+        if is_cache_valid "$RULES_FILE" ".ahs"; then
+          echo -e "  Validoez del cache: ${GREEN}Valid${NC}"
+        else
+          echo -e "  Validoez del cache: ${YELLOW}Invalido (reglas o config cambiaron)${NC}"
+        fi
+
+        # Count cached files
+        local cached_count=0
+        if [[ -d "$cache_dir/files" ]]; then
+          cached_count=$(find "$cache_dir/files" -type f 2>/dev/null | wc -l | xargs)
+        fi
+        echo -e "  Archivos en cache: ${CYAN}$cached_count${NC}"
+
+        # Show cache size
+        if command -v du &> /dev/null; then
+          local cache_size
+          cache_size=$(du -sh "$cache_dir" 2>/dev/null | cut -f1)
+          echo -e "  Tamano del cache: ${CYAN}$cache_size${NC}"
+        fi
+      fi
+      echo ""
+      ;;
+    *)
+      log_error "Comando de cache desconocido: $subcommand"
+      echo ""
+      echo "Comandos disponibles:"
+      echo "  ahs cache status     - Mostrar estado del cache"
+      echo "  ahs cache clear      - Clear project cache"
+      echo "  ahs cache clear-all  - Clear all cache"
+      echo ""
+      exit 1
+      ;;
+  esac
+}
+
+cmd_run() {
+  local use_cache=true
+  local ci_mode=false
+  local pr_mode=false
+  local diff_only=false
+  local commit_msg_file=""
+
+  # Parse arguments
+  for arg in "$@"; do
+    case "$arg" in
+      --no-cache)
+        use_cache=false
+        ;;
+      --ci)
+        ci_mode=true
+        use_cache=false  # Cache doesn't make sense in CI
+        ;;
+      --pr-mode)
+        pr_mode=true
+        use_cache=false  # Cache doesn't make sense in PR mode
+        ;;
+      --diff-only)
+        diff_only=true
+        ;;
+      *)
+        # Non-flag argument is the commit message file (from commit-msg hook)
+        if [[ -f "$arg" ]]; then
+          commit_msg_file="$arg"
+        fi
+        ;;
+    esac
+  done
+
+  # Validoate flag combinations
+  if ! validate_pr_mode_flags "$pr_mode" "$diff_only"; then
+    exit 1
+  fi
+
+  print_banner
+  load_config
+
+  # Validar que el proveedor esta configurado
+  if [[ -z "$PROVIDER" ]]; then
+    log_error "No hay proveedor configurado"
+    echo ""
+    echo "Configura un proveedor en .ahs o establece AHS_PROVIDER"
+    echo "Ejecuta 'ahs init' para crear un archivo de configuracion"
+    echo ""
+    exit 1
+  fi
+
+  # Validar que el proveedor esta disponible
+  if ! validate_provider "$PROVIDER"; then
+    exit 1
+  fi
+
+  # Verificar que existe el archivo de reglas
+  if [[ ! -f "$RULES_FILE" ]]; then
+    log_error "Archivo de reglas no encontrado: $RULES_FILE"
+    echo ""
+    echo "Por favor crea un archivo ${BOLD}$RULES_FILE${NC} con tus estandares de codigo."
+    echo ""
+    echo "Contenido de ejemplo:"
+    echo "  # Reglas de revision de codigo"
+    echo "  "
+    echo "  ## UiPath"
+    echo "  - Usar REFramework para procesos attended/unattended"
+    echo "  - Seguir convenciones de nombres (camelCase variables, PascalCase arguments)"
+    echo "  - Manejo estructurado de errores con Try/Catch"
+    echo "  "
+    echo "  ## Python"
+    echo "  - Usar type hints"
+    echo "  - Seguir PEP 8"
+    echo ""
+    exit 1
+  fi
+
+  log_info "Proveedor: $PROVIDER"
+  log_info "Archivo de reglas: $RULES_FILE"
+  log_info "Patrones de archivo: $FILE_PATTERNS"
+  if [[ -n "$EXCLUDE_PATTERNS" ]]; then
+    log_info "Patrones excluidos: $EXCLUDE_PATTERNS"
+  fi
+
+  # Estado del modo
+  if [[ "$pr_mode" == true ]]; then
+    if [[ "$diff_only" == true ]]; then
+      log_info "Modo: ${CYAN}PR (solo diffs)${NC}"
+    else
+      log_info "Modo: ${CYAN}PR (revision completa)${NC}"
+    fi
+  elif [[ "$ci_mode" == true ]]; then
+    log_info "Modo: ${CYAN}CI (revisando ultimo commit)${NC}"
+  fi
+
+  # Estado del cache
+  if [[ "$use_cache" == true ]]; then
+    log_info "Cache: ${GREEN}habilitado${NC}"
+  elif [[ "$pr_mode" == true ]]; then
+    log_info "Cache: ${YELLOW}deshabilitado (modo PR)${NC}"
+  elif [[ "$ci_mode" == true ]]; then
+    log_info "Cache: ${YELLOW}deshabilitado (modo CI)${NC}"
+  else
+    log_info "Cache: ${YELLOW}deshabilitado (--no-cache)${NC}"
+  fi
+  echo ""
+
+  # Get files to review based on mode
+  local FILES_TO_CHECK
+  local pr_range=""
+  local pr_base=""
+  if [[ "$pr_mode" == true ]]; then
+    # PR mode: get files changed in the full PR range
+    if ! pr_range=$(get_pr_range "${PR_BASE_BRANCH:-}"); then
+      log_error "No se pudo determinar el rango del PR"
+      echo ""
+      echo "Configura PR_BASE_BRANCH en tu .ahs para especificar la rama base."
+      echo "  Ejemplo: PR_BASE_BRANCH=\"main\""
+      echo ""
+      exit 1
+    fi
+    pr_base="${pr_range%...*}"
+    log_info "PR range: ${CYAN}$pr_range${NC}"
+    FILES_TO_CHECK=$(get_pr_files "$pr_range" "$FILE_PATTERNS" "$EXCLUDE_PATTERNS")
+    if [[ -z "$FILES_TO_CHECK" ]]; then
+      log_warning "No hay archivos coincidentes cambiados en el PR"
+      echo ""
+      exit 0
+    fi
+  elif [[ "$ci_mode" == true ]]; then
+    FILES_TO_CHECK=$(get_ci_files "$FILE_PATTERNS" "$EXCLUDE_PATTERNS")
+    if [[ -z "$FILES_TO_CHECK" ]]; then
+      log_warning "No hay archivos coincidentes en el ultimo commit"
+      echo ""
+      exit 0
+    fi
+  else
+    FILES_TO_CHECK=$(get_staged_files "$FILE_PATTERNS" "$EXCLUDE_PATTERNS")
+    if [[ -z "$FILES_TO_CHECK" ]]; then
+      log_warning "No hay archivos staged para commit"
+      echo ""
+      exit 0
+    fi
+  fi
+
+  # Initialize/validate cache
+  local files_to_review="$FILES_TO_CHECK"
+  local cache_initialized=false
+
+  if [[ "$use_cache" == true ]]; then
+    # Check if cache is valid, if not invalidate it
+    if ! is_cache_valid "$RULES_FILE" ".ahs"; then
+      log_info "Cache invalidado (rules or config changed)"
+      invalidate_cache
+    fi
+
+    # Initialize cache
+    init_cache "$RULES_FILE" ".ahs" > /dev/null
+    cache_initialized=true
+
+    # Filter out cached files
+    files_to_review=$(filter_uncached_files "$FILES_TO_CHECK")
+
+    # Calculate cached files
+    local total_count=0
+    local uncached_count=0
+
+    while IFS= read -r file; do
+      [[ -n "$file" ]] && total_count=$((total_count + 1))
+    done <<< "$FILES_TO_CHECK"
+
+    while IFS= read -r file; do
+      [[ -n "$file" ]] && uncached_count=$((uncached_count + 1))
+    done <<< "$files_to_review"
+
+    local cached_count=$((total_count - uncached_count))
+
+    if [[ $cached_count -gt 0 ]]; then
+      log_success "$cached_count file(s) passed from cache"
+    fi
+  fi
+
+  echo -e "${BOLD}Archivos a revisar:${NC}"
+  if [[ -z "$files_to_review" ]]; then
+    echo -e "  ${GREEN}All files passed from cache!${NC}"
+    echo ""
+    log_success "REVISION APROBADA (cached)"
+    echo ""
+    exit 0
+  fi
+
+  echo "$files_to_review" | while IFS= read -r file; do
+    if [[ -n "$file" ]]; then
+      echo "  - $file"
+    fi
+  done
+  echo ""
+
+  # Read rules
+  RULES=$(cat "$RULES_FILE")
+
+  # Read commit message if provided (from commit-msg hook)
+  local commit_msg=""
+  if [[ -n "$commit_msg_file" && -f "$commit_msg_file" ]]; then
+    commit_msg=$(cat "$commit_msg_file")
+    log_info "Incluyendo mensaje de commit en la revision"
+  fi
+
+  # Build prompt based on mode
+  if [[ "$pr_mode" == "true" ]]; then
+    # PR mode: use dedicated PR prompt builder
+    local pr_diff=""
+    if [[ "$diff_only" == "true" ]]; then
+      pr_diff=$(get_pr_diff "$pr_range")
+    fi
+    PROMPT=$(build_pr_prompt "$RULES" "$files_to_review" "$diff_only" "$pr_diff" "$pr_base")
+  else
+    # Normal/CI mode: use standard prompt builder
+    # In CI mode, read from filesystem; otherwise read from staging area
+    local use_staged="true"
+    if [[ "$ci_mode" == "true" ]]; then
+      use_staged="false"
+    fi
+    PROMPT=$(build_prompt "$RULES" "$files_to_review" "$use_staged" "$commit_msg")
+  fi
+
+  # Execute review with timeout and progress feedback
+  log_info "Sending to $PROVIDER for review (timeout: ${TIMEOUT}s)..."
+  echo ""
+
+  # Deshabilitar temporalmente set -e para capturar estado de salida
+  # (bash 3.2 en macOS puede salir en command substitution con non-zero)
+  set +e
+  RESULT=$(execute_provider_with_timeout "$PROVIDER" "$PROMPT" "$TIMEOUT")
+  EXEC_STATUS=$?
+  set -e
+
+  if [[ $EXEC_STATUS -eq 124 ]]; then
+    log_error "Proveedor excedio timeout despues de ${TIMEOUT}s"
+    echo ""
+    echo "El proveedor de IA no respondio a tiempo. Esto puede pasar con:"
+    echo "  - Changesets muy grandes (muchos archivos)"
+    echo "  - Red lenta o rate limiting de la API"
+    echo ""
+    echo "Intenta: Aumentar TIMEOUT en .ahs, o revisar menos archivos."
+    echo ""
+    if [[ "$STRICT_MODE" == "true" ]]; then
+      exit 1
+    fi
+    exit 0
+  fi
+
+  if [[ $EXEC_STATUS -ne 0 ]]; then
+    log_error "Ejecucion del proveedor fallo (exit code: $EXEC_STATUS)"
+    if [[ -n "$RESULT" ]]; then
+      echo ""
+      echo "$RESULT"
+      echo ""
+    fi
+    if [[ "$STRICT_MODE" == "true" ]]; then
+      exit 1
+    fi
+    exit 0
+  fi
+
+  echo "$RESULT"
+  echo ""
+
+  # Parsear resultado
+  # Buscar STATUS en las primeras 15 lineas para manejar respuestas de IA
+  # con texto preambular (ej: acknowledgments, formato markdown)
+  # Acepta: "STATUS: PASSED", "**STATUS: PASSED**", etc.
+  local status_check
+  status_check=$(echo "$RESULT" | head -n 15)
+
+  if echo "$status_check" | grep -q "STATUS: PASSED"; then
+    # Cache the passed files
+    if [[ "$cache_initialized" == true ]]; then
+      cache_files_passed "$files_to_review"
+    fi
+    log_success "REVISION APROBADA"
+    echo ""
+    exit 0
+  elif echo "$status_check" | grep -q "STATUS: FAILED"; then
+    log_error "REVISION FALLIDA"
+    echo ""
+    echo "Corrige las violaciones listadas arriba antes de hacer commit."
+    echo ""
+    exit 1
+  else
+    log_warning "No se pudo determinar el estado de la revision"
+    if [[ "$STRICT_MODE" == "true" ]]; then
+      log_error "MODO ESTRICTO: Fallando por respuesta ambigua"
+      echo ""
+      echo "Se esperaba 'STATUS: PASSED' o 'STATUS: FAILED' en las primeras 15 lineas"
+      echo "Configura STRICT_MODE=false para permitir respuestas ambiguas"
+      echo ""
+      exit 1
+    else
+      log_warning "Permitiendo commit (STRICT_MODE=false)"
+      echo ""
+      exit 0
+    fi
+  fi
+}
+
+# ============================================================================
+# Funciones utilitarias
+# ============================================================================
+
+get_staged_files() {
+  local patterns="$1"
+  local excludes="$2"
+
+  # Obtener todos los archivos staged (added, copied, modified)
+  local staged
+  staged=$(git diff --cached --name-only --diff-filter=ACM 2>/dev/null)
+
+  if [[ -z "$staged" ]]; then
+    return
+  fi
+
+  # Convertir patrones separados por coma a array
+  IFS=',' read -ra PATTERN_ARRAY <<< "$patterns"
+  IFS=',' read -ra EXCLUDE_ARRAY <<< "$excludes"
+
+  # Filtrar archivos
+  echo "$staged" | while IFS= read -r file; do
+    local match=false
+    local excluded=false
+
+    # Verificar si coincide con patron de inclusion
+    for pattern in "${PATTERN_ARRAY[@]}"; do
+      pattern=$(echo "$pattern" | xargs) # trim whitespace
+      # Convert glob pattern to regex-like suffix match
+      # *.tsx -> check if file ends with .tsx
+      if [[ "$pattern" == \** ]]; then
+        # Pattern starts with *, so match suffix
+        local suffix="${pattern#\*}"
+        if [[ "$file" == *"$suffix" ]]; then
+          match=true
+          break
+        fi
+      else
+        # Exact match or other pattern
+        # shellcheck disable=SC2053
+        if [[ "$file" == $pattern ]] || [[ "$(basename "$file")" == $pattern ]]; then
+          match=true
+          break
+        fi
+      fi
+    done
+
+    # Verificar si coincide con patron de exclusion
+    if [[ "$match" == true && -n "$excludes" ]]; then
+      for pattern in "${EXCLUDE_ARRAY[@]}"; do
+        pattern=$(echo "$pattern" | xargs) # trim whitespace
+        # Convert glob pattern to regex-like suffix match
+        if [[ "$pattern" == \** ]]; then
+          local suffix="${pattern#\*}"
+          if [[ "$file" == *"$suffix" ]]; then
+            excluded=true
+            break
+          fi
+        else
+          # shellcheck disable=SC2053
+          if [[ "$file" == $pattern ]] || [[ "$(basename "$file")" == $pattern ]]; then
+            excluded=true
+            break
+          fi
+        fi
+      done
+    fi
+
+    if [[ "$match" == true && "$excluded" == false ]]; then
+      echo "$file"
+    fi
+  done
+}
+
+get_ci_files() {
+  local patterns="$1"
+  local excludes="$2"
+  local source_commit="HEAD~1"
+
+  if [[ -n ${AHS_CI_SOURCE_COMMIT:-} ]]; then
+    source_commit="${AHS_CI_SOURCE_COMMIT}"
+  fi
+
+  # Obtener archivos cambiados en el ultimo commit (for CI environments)
+  local changed
+  changed=$(git diff --name-only --diff-filter=ACM "$source_commit"..HEAD 2>/dev/null)
+  if [[ -z "$changed" ]]; then
+    return
+  fi
+
+  # Convertir patrones separados por coma a array
+  IFS=',' read -ra PATTERN_ARRAY <<< "$patterns"
+  IFS=',' read -ra EXCLUDE_ARRAY <<< "$excludes"
+
+  # Filtrar archivos (same logic as get_staged_files)
+  echo "$changed" | while IFS= read -r file; do
+    local match=false
+    local excluded=false
+
+    # Verificar si coincide con patron de inclusion
+    for pattern in "${PATTERN_ARRAY[@]}"; do
+      pattern=$(echo "$pattern" | xargs) # trim whitespace
+      if [[ "$pattern" == \** ]]; then
+        local suffix="${pattern#\*}"
+        if [[ "$file" == *"$suffix" ]]; then
+          match=true
+          break
+        fi
+      else
+        # shellcheck disable=SC2053
+        if [[ "$file" == $pattern ]] || [[ "$(basename "$file")" == $pattern ]]; then
+          match=true
+          break
+        fi
+      fi
+    done
+
+    # Verificar si coincide con patron de exclusion
+    if [[ "$match" == true && -n "$excludes" ]]; then
+      for pattern in "${EXCLUDE_ARRAY[@]}"; do
+        pattern=$(echo "$pattern" | xargs) # trim whitespace
+        if [[ "$pattern" == \** ]]; then
+          local suffix="${pattern#\*}"
+          if [[ "$file" == *"$suffix" ]]; then
+            excluded=true
+            break
+          fi
+        else
+          # shellcheck disable=SC2053
+          if [[ "$file" == $pattern ]] || [[ "$(basename "$file")" == $pattern ]]; then
+            excluded=true
+            break
+          fi
+        fi
+      done
+    fi
+
+    if [[ "$match" == true && "$excluded" == false ]]; then
+      # Only include if file still exists (wasn't deleted)
+      if [[ -f "$file" ]]; then
+        echo "$file"
+      fi
+    fi
+  done
+}
+
+build_prompt() {
+  local rules="$1"
+  local files="$2"
+  local use_staged="${3:-true}"  # Read from staging area by default
+  local commit_msg="${4:-}"      # Optional commit message
+
+  # Comenzar a construir el prompt
+  cat << EOF
+You are a code reviewer. Analyze the files below and validate they comply with the coding standards provided.
+
+=== CODING STANDARDS ===
+$rules
+=== END CODING STANDARDS ===
+EOF
+
+  # Include commit message if provided (from commit-msg hook)
+  if [[ -n "$commit_msg" ]]; then
+    cat << EOF
+
+=== COMMIT MESSAGE ===
+$commit_msg
+=== END COMMIT MESSAGE ===
+EOF
+  fi
+
+  cat << 'EOF'
+
+=== FILES TO REVIEW ===
+EOF
+
+  # Agregar contenido de archivos
+  # In normal mode (pre-commit): read from staging area with "git show :file"
+  # In CI mode: read from working directory (files are already committed)
+  while IFS= read -r file; do
+    if [[ -n "$file" ]]; then
+      echo ""
+      echo "--- FILE: $file ---"
+      if [[ "$use_staged" == "true" ]]; then
+        # Read from staging area (index) - this ensures we review exactly what will be committed
+        git show ":$file" 2>/dev/null || {
+          log_warning "No se pudo leer contenido staged de: $file"
+        }
+      else
+        # CI mode: read from filesystem (file is already committed)
+        if [[ -f "$file" ]]; then
+          cat "$file"
+        fi
+      fi
+    fi
+  done <<< "$files"
+
+  cat << 'EOF'
+
+=== END FILES ===
+
+**IMPORTANT: Your response MUST include one of these lines near the beginning:**
+STATUS: PASSED
+STATUS: FAILED
+
+**If FAILED:** List each violation with:
+- File name
+- Line number (if applicable)
+- Rule violated
+- Description of the issue
+
+**If PASSED:** Confirm all files comply with the coding standards.
+
+**Begin with STATUS:**
+EOF
+}
+
+# ============================================================================
+# Main
+# ============================================================================
+
+main() {
+  case "${1:-}" in
+    run)
+      shift
+      cmd_run "$@"
+      ;;
+    install)
+      shift
+      cmd_install "$@"
+      ;;
+    uninstall)
+      cmd_uninstall
+      ;;
+    config)
+      cmd_config
+      ;;
+    init)
+      cmd_init
+      ;;
+    cache)
+      shift
+      cmd_cache "$@"
+      ;;
+    version|--version|-v)
+      print_version
+      ;;
+    help|--help|-h|"")
+      print_help
+      ;;
+    *)
+      log_error "Comando desconocido: $1"
+      echo ""
+      print_help
+      exit 1
+      ;;
+  esac
+}
+
+main "$@"
