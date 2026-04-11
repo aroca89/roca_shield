@@ -1,0 +1,8 @@
+{
+  "change_or_build_id": "local-build",
+  "status": "ready",
+  "escalation_owner": "platform-governance",
+   "runtime_path_mode": "fallback",
+   "warning": "toolchain_missing_deterministic_checks",
+   "evidence_ref": "ops/verify/evidence/local-run"
+}

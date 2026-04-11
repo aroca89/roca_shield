@@ -1,0 +1,6 @@
+{
+  "run_id": "verify-remediation-20260410",
+  "status": "ready",
+  "report_path": ".ahs/reports/enterprise-ci-report.json",
+  "missing_evidence_keys": []
+}

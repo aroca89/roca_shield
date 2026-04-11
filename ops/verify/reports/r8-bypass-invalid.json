@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.0",
+  "run_id": "20260409195314-8335",
+  "mode": "ci",
+  "findings": [{"id":"GEN-CRIT-001","severity":"CRITICAL","file":"critical.py","line":1,"message":"Critical sentinel marker found","validator":"generic-validator","rule_ref":"rulepacks/generic#GEN-CRIT-001"}],
+  "severity_totals": {
+    "critical": 1,
+    "warning": 0,
+    "suggestion": 0
+  },
+  "blocking_decision": "blocked",
+  "files_scanned": 1,
+  "bypasses": [
+    {
+      "valid": false,
+      "reason_code": "hotfix",
+      "ticket_id": "SEC-INV-1",
+      "approver_id": "",
+      "expiry": "2099-01-01",
+      "scope": "*",
+      "audit_record": "overlay/audit/2026-04-09.jsonl"
+    }
+  ],
+  "evidence_refs": ["blocking_matrix_results" ,"uipath_promotion_sequence_evidence" ,"precommit_latency_sample" ,"bypass_audit_sample" ,"report_schema_valid"],
+  "timing_ms": {
+    "total": 541,
+    "validators": 229,
+    "io": 312
+  }
+}

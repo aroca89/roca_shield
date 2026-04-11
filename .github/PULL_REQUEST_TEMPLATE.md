@@ -55,9 +55,19 @@ Las siguientes verificaciones se ejecutan automáticamente en cada PR:
 | Check Issue Reference | El cuerpo del PR contiene `Closes/Fixes/Resolves #N` |
 | Check Issue Has `status:approved` | El issue vinculado fue aprobado por un mantenedor |
 | Check PR Has `type:*` Label | El PR tiene exactamente una etiqueta `type:*` |
-| Lint | ShellCheck pasa en `bin/ahs` y `lib/*.sh` |
-| Unit Tests | `shellspec spec/unit` pasa |
-| Integration Tests | `shellspec spec/integration/commands_spec.sh` pasa |
+| Lint | `make ci-lint` pasa |
+| Unit Tests | `make ci-unit` pasa |
+| Integration Tests | `make ci-integration` pasa |
+| Enterprise Overlay | `make ci-enterprise` pasa |
+| Docs/Template Sync | `make ci-docs-sync` pasa |
+
+Chequeos requeridos canónicos (alineados con `ops/ci/required-checks.json`):
+
+- `lint` | CI: `Lint` | Local: `make ci-lint`
+- `unit` | CI: `Unit Tests` | Local: `make ci-unit`
+- `integration` | CI: `Integration Tests` | Local: `make ci-integration`
+- `enterprise` | CI: `Enterprise Overlay` | Local: `make ci-enterprise`
+- `docs_sync` | CI: `Docs/Template Sync` | Local: `make ci-docs-sync`
 
 ## Lista de verificación del contribuidor
 
@@ -65,8 +75,10 @@ Las siguientes verificaciones se ejecutan automáticamente en cada PR:
 - [ ] El issue vinculado tiene `status:approved`
 - [ ] He añadido una etiqueta `type:*` a este PR
 - [ ] `make lint` pasa (ShellCheck)
-- [ ] `make test` pasa (todas las pruebas unitarias)
-- [ ] Las pruebas de integración pasan
+- [ ] `make ci-unit` pasa
+- [ ] `make ci-integration` pasa
+- [ ] `make ci-enterprise` pasa
+- [ ] `make ci-docs-sync` pasa
 - [ ] Las nuevas funciones/comandos tienen pruebas en `spec/`
 - [ ] He seguido conventional commits (`feat:`, `fix:`, `docs:`, etc.)
 - [ ] NO he añadido "Co-Authored-By" ni atribución de IA a los commits

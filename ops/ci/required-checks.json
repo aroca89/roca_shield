@@ -1,0 +1,29 @@
+{
+  "required_checks": [
+    {
+      "id": "lint",
+      "ci_job": "Lint",
+      "local_target": "ci-lint"
+    },
+    {
+      "id": "unit",
+      "ci_job": "Unit Tests",
+      "local_target": "ci-unit"
+    },
+    {
+      "id": "integration",
+      "ci_job": "Integration Tests",
+      "local_target": "ci-integration"
+    },
+    {
+      "id": "enterprise",
+      "ci_job": "Enterprise Overlay",
+      "local_target": "ci-enterprise"
+    },
+    {
+      "id": "docs_sync",
+      "ci_job": "Docs/Template Sync",
+      "local_target": "ci-docs-sync"
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "change_or_build_id": "roca-shield-enterprise-hardening-quickwins",
+  "status": "ready",
+  "escalation_owner": "platform-governance",
+  "evidence_ref": "ops/verify/evidence/verify-remediation-20260410"
+}

@@ -35,6 +35,63 @@ echo ""
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+is_truthy() {
+  case "$1" in
+    true|TRUE|True|1|yes|YES|on|ON)
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+validate_enterprise_payload() {
+  local lib_root="$1"
+  local strict_required="$2"
+  local overlay_requested="$3"
+
+  local required_paths=(
+    "enterprise/gate.sh"
+    "enterprise/rules_engine.sh"
+    "enterprise/bypass.sh"
+    "enterprise/report.sh"
+    "enterprise/validators/uipath_promotion.sh"
+    "enterprise/schema/report.schema.json"
+  )
+
+  local missing=()
+  local rel
+  for rel in "${required_paths[@]}"; do
+    if [[ ! -f "$lib_root/$rel" ]]; then
+      missing+=("lib/$rel")
+    fi
+  done
+
+  if [[ ${#missing[@]} -eq 0 ]]; then
+    return 0
+  fi
+
+  local missing_joined
+  missing_joined=$(printf '%s, ' "${missing[@]}")
+  missing_joined="${missing_joined%, }"
+
+  if is_truthy "$strict_required"; then
+    echo -e "${RED}❌ EH-PKG-001 enterprise payload incompleto${NC}"
+    echo "   Faltantes: $missing_joined"
+    echo "   Remediación: reinstala desde un paquete completo o copia lib/enterprise/** completo."
+    return 1
+  fi
+
+  echo -e "${YELLOW}⚠️  EH-PKG-001 enterprise payload incompleto (modo advertencia)${NC}"
+  echo "   Faltantes: $missing_joined"
+  echo "   Remediación: reinstala desde un paquete completo o copia lib/enterprise/** completo."
+
+  if is_truthy "$overlay_requested"; then
+    echo -e "${YELLOW}⚠️  ENTERPRISE_OVERLAY solicitado pero no disponible por payload incompleto.${NC}"
+  fi
+}
+
 # Determine install location
 if [[ "$AHS_OS" == "windows" ]]; then
     INSTALL_DIR="$HOME/bin"
@@ -81,6 +138,10 @@ cp "$SCRIPT_DIR/bin/ahs" "$INSTALL_DIR/ahs"
 cp "$SCRIPT_DIR/lib/providers.sh" "$LIB_INSTALL_DIR/providers.sh"
 cp "$SCRIPT_DIR/lib/cache.sh" "$LIB_INSTALL_DIR/cache.sh"
 cp "$SCRIPT_DIR/lib/pr_mode.sh" "$LIB_INSTALL_DIR/pr_mode.sh"
+if [[ -d "$SCRIPT_DIR/lib/enterprise" ]]; then
+  mkdir -p "$LIB_INSTALL_DIR/enterprise"
+  cp -R "$SCRIPT_DIR/lib/enterprise/." "$LIB_INSTALL_DIR/enterprise/"
+fi
 
 # Actualizar ruta LIB_DIR en el script instalado
 if [[ "$AHS_OS" == "macos" ]]; then
@@ -93,6 +154,14 @@ fi
 chmod +x "$INSTALL_DIR/ahs"
 chmod +x "$LIB_INSTALL_DIR/providers.sh"
 chmod +x "$LIB_INSTALL_DIR/cache.sh"
+if [[ -d "$LIB_INSTALL_DIR/enterprise" ]]; then
+  chmod +x "$LIB_INSTALL_DIR/enterprise"/*.sh 2>/dev/null || true
+  chmod +x "$LIB_INSTALL_DIR/enterprise/validators"/*.sh 2>/dev/null || true
+fi
+
+AHS_ENTERPRISE_REQUIRED="${AHS_ENTERPRISE_REQUIRED:-false}"
+ENTERPRISE_OVERLAY_REQUESTED="${ENTERPRISE_OVERLAY:-false}"
+validate_enterprise_payload "$LIB_INSTALL_DIR" "$AHS_ENTERPRISE_REQUIRED" "$ENTERPRISE_OVERLAY_REQUESTED"
 
 echo -e "${GREEN}✅ ahs instalado en $INSTALL_DIR${NC}"
 echo ""

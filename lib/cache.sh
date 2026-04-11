@@ -105,7 +105,13 @@ get_metadata_hash() {
     config_hash=$(get_file_hash "$config_file")
   fi
 
-  get_string_hash "${rules_hash}:${config_hash}"
+  # Overlay-aware namespace (non-breaking): when overlay flags are absent,
+  # hash behavior remains stable for base workflow parity.
+  local overlay_enabled="${ENTERPRISE_OVERLAY:-false}"
+  local overlay_version="${OVERLAY_RULES_VERSION:-v1}"
+  local overlay_hash="${OVERLAY_RULESET_HASH:-}"
+
+  get_string_hash "${rules_hash}:${config_hash}:${overlay_enabled}:${overlay_version}:${overlay_hash}"
 }
 
 # Get project cache directory

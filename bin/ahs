@@ -21,6 +21,12 @@ source "$LIB_DIR/cache.sh"
 # shellcheck source=lib/pr_mode.sh
 source "$LIB_DIR/pr_mode.sh"
 
+ENTERPRISE_LIB_DIR="$LIB_DIR/enterprise"
+if [[ -f "$ENTERPRISE_LIB_DIR/gate.sh" ]]; then
+  # shellcheck source=lib/enterprise/gate.sh
+  source "$ENTERPRISE_LIB_DIR/gate.sh"
+fi
+
 # ============================================================================
 # Manejo de senales - Limpieza al interrumpir
 # ============================================================================
@@ -157,6 +163,10 @@ print_help() {
   echo "  STRICT_MODE        Fallar si respuesta de IA es ambigua (default: true)"
   echo "  TIMEOUT            Segundos max de espera por respuesta de IA (default: 300)"
   echo "  PR_BASE_BRANCH     Base branch for --pr-mode (default: auto-detect)"
+  echo "  ENTERPRISE_OVERLAY Enable additive enterprise gate (default: false)"
+  echo "  OVERLAY_MODE       Overlay mode override: pre-commit|ci (default: auto)"
+  echo "  BYPASS_FILE        Dotenv-like bypass file (reason_code, approver_id, ticket_id, expiry, scope)"
+  echo "  REPORT_PATH        Path to write enterprise JSON report"
   echo ""
   echo -e "${BOLD}EJEMPLOS:${NC}"
   echo "  ahs init               # Create sample config"
@@ -196,6 +206,43 @@ log_error() {
   echo -e "${RED}❌ $1${NC}"
 }
 
+is_truthy() {
+  case "$1" in
+    true|TRUE|True|1|yes|YES|on|ON)
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+resolve_enterprise_state() {
+  local overlay_requested="$1"
+  local overlay_available="$2"
+
+  ENTERPRISE_STATE="disabled"
+  ENTERPRISE_STATE_REMEDIATION=""
+
+  if declare -F enterprise_state_resolve > /dev/null; then
+    enterprise_state_resolve "$overlay_requested" "$overlay_available"
+    return 0
+  fi
+
+  if ! is_truthy "$overlay_requested"; then
+    ENTERPRISE_STATE="disabled"
+    return 0
+  fi
+
+  if [[ "$overlay_available" == "true" ]]; then
+    ENTERPRISE_STATE="enabled"
+    return 0
+  fi
+
+  ENTERPRISE_STATE="misconfigured"
+  ENTERPRISE_STATE_REMEDIATION="Falta lib/enterprise/** (ejecuta install.sh nuevamente o reinstala con payload enterprise completo)."
+}
+
 # ============================================================================
 # Carga de configuracion
 # ============================================================================
@@ -209,6 +256,10 @@ load_config() {
   STRICT_MODE="$DEFAULT_STRICT_MODE"
   TIMEOUT="$DEFAULT_TIMEOUT"
   PR_BASE_BRANCH=""
+  ENTERPRISE_OVERLAY="false"
+  OVERLAY_MODE=""
+  BYPASS_FILE=""
+  REPORT_PATH=""
 
   # Cargar config global primero (platform-aware path)
   if [[ -n "${APPDATA:-}" ]]; then
@@ -294,6 +345,35 @@ cmd_config() {
   else
     echo -e "  PR_BASE_BRANCH:    ${YELLOW}auto-detect${NC}"
   fi
+  echo -e "  ENTERPRISE_OVERLAY:${CYAN}$ENTERPRISE_OVERLAY${NC}"
+  if [[ -n "${OVERLAY_MODE:-}" ]]; then
+    echo -e "  OVERLAY_MODE:      ${CYAN}$OVERLAY_MODE${NC}"
+  else
+    echo -e "  OVERLAY_MODE:      ${YELLOW}auto${NC}"
+  fi
+  local overlay_available="false"
+  if declare -F enterprise_gate_run > /dev/null; then
+    overlay_available="true"
+  fi
+  resolve_enterprise_state "$ENTERPRISE_OVERLAY" "$overlay_available"
+  if [[ "$ENTERPRISE_STATE" == "enabled" ]]; then
+    echo -e "  ENTERPRISE_STATE:  ${GREEN}${ENTERPRISE_STATE}${NC}"
+  elif [[ "$ENTERPRISE_STATE" == "misconfigured" ]]; then
+    echo -e "  ENTERPRISE_STATE:  ${YELLOW}${ENTERPRISE_STATE}${NC}"
+    echo -e "  REMEDIATION:       ${YELLOW}${ENTERPRISE_STATE_REMEDIATION}${NC}"
+  else
+    echo -e "  ENTERPRISE_STATE:  ${CYAN}${ENTERPRISE_STATE}${NC}"
+  fi
+  if [[ -n "${BYPASS_FILE:-}" ]]; then
+    echo -e "  BYPASS_FILE:       ${CYAN}$BYPASS_FILE${NC}"
+  else
+    echo -e "  BYPASS_FILE:       ${YELLOW}none${NC}"
+  fi
+  if [[ -n "${REPORT_PATH:-}" ]]; then
+    echo -e "  REPORT_PATH:       ${CYAN}$REPORT_PATH${NC}"
+  else
+    echo -e "  REPORT_PATH:       ${YELLOW}auto (.ahs/reports)${NC}"
+  fi
   echo ""
 
   # Check if rules file exists
@@ -370,6 +450,18 @@ TIMEOUT="300"
 # Rama base para --pr-mode (auto-detecta main/master/develop si vacio)
 # Por defecto: auto-detect
 # PR_BASE_BRANCH="main"
+
+# Overlay enterprise (aditivo, no rompe flujo base cuando esta en false)
+ENTERPRISE_OVERLAY="false"
+
+# Modo overlay: pre-commit | ci (vacio = auto segun modo de ejecucion)
+# OVERLAY_MODE="ci"
+
+# Archivo bypass con formato dotenv (reason_code, approver_id, ticket_id, expiry, scope)
+# BYPASS_FILE=".ahs/bypass.env"
+
+# Ruta explicita de reporte JSON
+# REPORT_PATH=".ahs/reports/enterprise-report.json"
 EOF
 
   log_success "Archivo de configuracion creado: $PROJECT_CONFIG"
@@ -742,6 +834,22 @@ cmd_run() {
   fi
   echo ""
 
+  local enterprise_overlay_available="false"
+  if declare -F enterprise_gate_run > /dev/null; then
+    enterprise_overlay_available="true"
+  fi
+  resolve_enterprise_state "$ENTERPRISE_OVERLAY" "$enterprise_overlay_available"
+  if [[ "$ENTERPRISE_STATE" == "enabled" ]]; then
+    log_info "Enterprise state: enabled"
+  elif [[ "$ENTERPRISE_STATE" == "misconfigured" ]]; then
+    log_warning "Enterprise state: misconfigured"
+    log_warning "$ENTERPRISE_STATE_REMEDIATION"
+    log_warning "Se continua con baseline (overlay no bloquea en modo no estricto)."
+  else
+    log_info "Enterprise state: disabled"
+  fi
+  echo ""
+
   # Get files to review based on mode
   local FILES_TO_CHECK
   local pr_range=""
@@ -831,6 +939,11 @@ cmd_run() {
       echo "  - $file"
     fi
   done
+  local scanned_count=0
+  while IFS= read -r file; do
+    [[ -n "$file" ]] && scanned_count=$((scanned_count + 1))
+  done <<< "$files_to_review"
+  log_info "Resumen diff-only: ${scanned_count} archivo(s) escaneado(s)"
   echo ""
 
   # Read rules
@@ -910,11 +1023,44 @@ cmd_run() {
   local status_check
   status_check=$(echo "$RESULT" | head -n 15)
 
+  local overlay_enabled=false
+  local enterprise_overlay_decision="not-run"
+  if [[ "$ENTERPRISE_STATE" == "enabled" ]] && declare -F enterprise_gate_run > /dev/null; then
+    overlay_enabled=true
+
+    local resolved_overlay_mode="pre-commit"
+    if [[ "$ci_mode" == true || "$pr_mode" == true ]]; then
+      resolved_overlay_mode="ci"
+    fi
+    if [[ -n "${OVERLAY_MODE:-}" ]]; then
+      resolved_overlay_mode="$OVERLAY_MODE"
+    fi
+
+    if enterprise_gate_run "$FILES_TO_CHECK" "$resolved_overlay_mode" "$REPORT_PATH" "$BYPASS_FILE"; then
+      enterprise_overlay_decision="${ENTERPRISE_GATE_DECISION:-success}"
+    else
+      enterprise_overlay_decision="${ENTERPRISE_GATE_DECISION:-blocked}"
+    fi
+
+    log_info "Enterprise overlay (${resolved_overlay_mode}): ${enterprise_overlay_decision}"
+    if [[ -n "${ENTERPRISE_REPORT_PATH:-}" ]]; then
+      log_info "Enterprise report: ${ENTERPRISE_REPORT_PATH}"
+    fi
+  elif [[ "$ENTERPRISE_STATE" == "misconfigured" ]]; then
+    enterprise_overlay_decision="misconfigured"
+  fi
+
   if echo "$status_check" | grep -q "STATUS: PASSED"; then
     # Cache the passed files
     if [[ "$cache_initialized" == true ]]; then
       cache_files_passed "$files_to_review"
     fi
+    if [[ "$overlay_enabled" == true && "$enterprise_overlay_decision" == "blocked" ]]; then
+      log_error "REVISION BLOQUEADA por enterprise overlay"
+      echo ""
+      exit 1
+    fi
+
     log_success "REVISION APROBADA"
     echo ""
     exit 0
@@ -934,6 +1080,11 @@ cmd_run() {
       echo ""
       exit 1
     else
+      if [[ "$overlay_enabled" == true && "$enterprise_overlay_decision" == "blocked" ]]; then
+        log_error "Enterprise overlay bloquea commit en respuesta ambigua"
+        echo ""
+        exit 1
+      fi
       log_warning "Permitiendo commit (STRICT_MODE=false)"
       echo ""
       exit 0

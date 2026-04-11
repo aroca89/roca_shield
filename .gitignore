@@ -1,0 +1,7 @@
+.ahs/
+overlay/audit/*.jsonl
+ops/verify/runtime/**
+
+# Keep deterministic fixtures explicit and trackable
+!ops/verify/fixtures/
+!ops/verify/fixtures/**

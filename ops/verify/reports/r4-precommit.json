@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.0",
+  "run_id": "20260409195252-21592",
+  "mode": "pre-commit",
+  "findings": [{"id":"MD-QUAL-001","severity":"SUGGESTION","file":"diff_b.md","line":1,"message":"FIXME marker found","validator":"markdown-validator","rule_ref":"rulepacks/markdown#MD-QUAL-001"}],
+  "severity_totals": {
+    "critical": 0,
+    "warning": 0,
+    "suggestion": 1
+  },
+  "blocking_decision": "partial",
+  "files_scanned": 2,
+  "bypasses": [
+    {
+      "valid": false,
+      "reason_code": "",
+      "ticket_id": "",
+      "approver_id": "",
+      "expiry": "",
+      "scope": "",
+      "audit_record": "overlay/audit/2026-04-09.jsonl"
+    }
+  ],
+  "evidence_refs": ["blocking_matrix_results" ,"uipath_promotion_sequence_evidence" ,"precommit_latency_sample" ,"bypass_audit_sample" ,"report_schema_valid"],
+  "timing_ms": {
+    "total": 1540,
+    "validators": 657,
+    "io": 883
+  }
+}

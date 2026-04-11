@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.0",
+  "run_id": "20260409195307-20658",
+  "mode": "ci",
+  "findings": [{"id":"UIPATH-PROMOTION-001","severity":"CRITICAL","file":"promotion","line":0,"message":"Missing UAT evidence for PROD promotion","validator":"uipath-promotion","rule_ref":"rulepacks/uipath#UIPATH-PROMOTION-001"},{"id":"UIPATH-PROMOTION-002","severity":"CRITICAL","file":"promotion","line":0,"message":"Direct DEV→PROD transition is blocked","validator":"uipath-promotion","rule_ref":"rulepacks/uipath#UIPATH-PROMOTION-002"}],
+  "severity_totals": {
+    "critical": 2,
+    "warning": 0,
+    "suggestion": 0
+  },
+  "blocking_decision": "blocked",
+  "files_scanned": 2,
+  "bypasses": [
+    {
+      "valid": false,
+      "reason_code": "",
+      "ticket_id": "",
+      "approver_id": "",
+      "expiry": "",
+      "scope": "",
+      "audit_record": "overlay/audit/2026-04-09.jsonl"
+    }
+  ],
+  "evidence_refs": ["blocking_matrix_results" ,"uipath_promotion_sequence_evidence" ,"precommit_latency_sample" ,"bypass_audit_sample" ,"report_schema_valid"],
+  "timing_ms": {
+    "total": 720,
+    "validators": 427,
+    "io": 293
+  }
+}

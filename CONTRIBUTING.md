@@ -76,9 +76,19 @@ Se ejecutan dos conjuntos de verificaciones automáticamente en cada PR:
 
 | Verificación | Comando |
 |-------|---------|
-| Lint | ShellCheck en `bin/ahs` y `lib/*.sh` |
-| Tests Unitarios | `shellspec spec/unit` |
-| Tests de Integración | `shellspec spec/integration/commands_spec.sh` |
+| Lint | `make ci-lint` |
+| Tests Unitarios | `make ci-unit` |
+| Tests de Integración | `make ci-integration` |
+| Enterprise Overlay | `make ci-enterprise` |
+| Docs/Template Sync | `make ci-docs-sync` |
+
+Chequeos requeridos canónicos (alineados con `ops/ci/required-checks.json`):
+
+- `lint` | CI: `Lint` | Local: `make ci-lint`
+- `unit` | CI: `Unit Tests` | Local: `make ci-unit`
+- `integration` | CI: `Integration Tests` | Local: `make ci-integration`
+- `enterprise` | CI: `Enterprise Overlay` | Local: `make ci-enterprise`
+- `docs_sync` | CI: `Docs/Template Sync` | Local: `make ci-docs-sync`
 
 **Todas las verificaciones deben pasar antes de que un PR pueda fusionarse.**
 
@@ -182,6 +192,9 @@ make lint
 ```bash
 # Ejecutar todos los tests
 make test
+
+# Paridad local con checks requeridos de CI
+make ci-parity
 
 # Solo lint (ShellCheck)
 make lint

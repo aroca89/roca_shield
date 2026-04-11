@@ -31,7 +31,7 @@ jobs:
           # -e SC1090,SC1091: ignore "can't follow non-constant source" (dynamic paths)
           # -e SC2162: ignore "read without -r" (we handle backslashes intentionally)
           # -e SC2129: ignore "use { } >> file" style suggestion
-          shellcheck -x -e SC1090,SC1091,SC2162,SC2129 bin/ahs lib/*.sh
+          shellcheck -x -e SC1090,SC1091,SC2162,SC2129 bin/ahs lib/*.sh lib/enterprise/*.sh lib/enterprise/validators/*.sh scripts/*.sh
 
   # ============================================================================
   # Unit Tests - Fast tests with mocks (no external dependencies)
@@ -49,7 +49,7 @@ jobs:
           echo "$HOME/.local/lib/shellspec" >> $GITHUB_PATH
 
       - name: Run unit tests
-        run: shellspec spec/unit
+        run: shellspec spec/unit spec/enterprise
 
   # ============================================================================
   # Integration Tests - Tests that don't require external services
@@ -71,23 +71,78 @@ jobs:
         run: shellspec spec/integration/commands_spec.sh
 
   # ============================================================================
+  # Enterprise Overlay Gate (CI mode)
+  # ============================================================================
+  enterprise-overlay:
+    name: Enterprise Overlay
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run enterprise overlay in CI mode
+        run: bash scripts/run-enterprise-ci.sh
+
+      - name: Run enterprise verification suite (shellspec or fallback)
+        run: bash scripts/verify-enterprise-tests.sh
+
+      - name: Collect mandatory verify evidence
+        run: bash scripts/collect-evidence.sh .ahs/reports/enterprise-ci-report.json platform-governance
+
+      - name: Upload enterprise overlay artifacts
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: enterprise-overlay-artifacts
+          path: |
+            .ahs/reports/enterprise-ci-report.json
+            ops/verify/runtime/evidence-gate.json
+            ops/verify/runtime/test-execution.json
+            ops/verify/runtime/packaging/check.log
+            ops/verify/runtime/hygiene/violations.txt
+            ops/verify/runtime/docs-sync/parity.json
+            ops/verify/runtime/ci-parity/make.log
+            ops/verify/runtime/enterprise-state/status.txt
+            ops/verify/runtime/fallback/fallback-verification-evidence.json
+            ops/verify/runtime/fallback/fallback-scenario-matrix.json
+            ops/verify/runtime/reports
+            ops/verify/evidence
+            ops/verify/gate
+            ops/verify/fixtures/reports
+            overlay/audit
+
+  docs-sync:
+    name: Docs/Template Sync
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Verify docs/template parity with required checks
+        run: bash scripts/verify-docs-ci-sync.sh
+
+  # ============================================================================
   # All Tests Summary - Required for branch protection
   # ============================================================================
   tests-passed:
     name: All Tests Passed
     runs-on: ubuntu-latest
-    needs: [lint, unit-tests, integration-tests]
+    needs: [lint, unit-tests, integration-tests, enterprise-overlay, docs-sync]
     if: always()
     steps:
       - name: Check all jobs passed
         run: |
           if [[ "${{ needs.lint.result }}" != "success" ]] || \
              [[ "${{ needs.unit-tests.result }}" != "success" ]] || \
-             [[ "${{ needs.integration-tests.result }}" != "success" ]]; then
+             [[ "${{ needs.integration-tests.result }}" != "success" ]] || \
+             [[ "${{ needs.enterprise-overlay.result }}" != "success" ]] || \
+             [[ "${{ needs.docs-sync.result }}" != "success" ]]; then
             echo "❌ Some tests failed!"
             echo "  Lint: ${{ needs.lint.result }}"
             echo "  Unit Tests: ${{ needs.unit-tests.result }}"
             echo "  Integration Tests: ${{ needs.integration-tests.result }}"
+            echo "  Enterprise Overlay: ${{ needs.enterprise-overlay.result }}"
+            echo "  Docs/Template Sync: ${{ needs.docs-sync.result }}"
             exit 1
           fi
           echo "✅ All tests passed!"

@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.0",
+  "run_id": "20260409195246-29434",
+  "mode": "pre-commit",
+  "findings": [],
+  "severity_totals": {
+    "critical": 0,
+    "warning": 0,
+    "suggestion": 0
+  },
+  "blocking_decision": "success",
+  "files_scanned": 2,
+  "bypasses": [
+    {
+      "valid": false,
+      "reason_code": "",
+      "ticket_id": "",
+      "approver_id": "",
+      "expiry": "",
+      "scope": "",
+      "audit_record": "overlay/audit/2026-04-09.jsonl"
+    }
+  ],
+  "evidence_refs": ["blocking_matrix_results" ,"uipath_promotion_sequence_evidence" ,"precommit_latency_sample" ,"bypass_audit_sample" ,"report_schema_valid"],
+  "timing_ms": {
+    "total": 986,
+    "validators": 511,
+    "io": 475
+  }
+}

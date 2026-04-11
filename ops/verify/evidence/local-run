@@ -1,0 +1,7 @@
+{
+  "run_id": "local-run",
+  "status": "ready",
+  "report_path": ".ahs/reports/enterprise-ci-report.json",
+   "runtime_path_mode": "fallback",
+   "missing_evidence_keys": []
+}

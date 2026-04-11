@@ -1,6 +1,7 @@
 .PHONY: test test-unit test-integration test-coverage lint clean install help
 .PHONY: docker-build docker-test docker-test-unit docker-test-integration docker-shell docker-clean
 .PHONY: docker-up docker-down docker-pull-model
+.PHONY: ci-lint ci-unit ci-integration ci-enterprise ci-docs-sync ci-parity
 
 # ============================================================================
 # Configuration
@@ -38,6 +39,12 @@ help:
 	@echo ""
 	@echo "CI:"
 	@echo "  check            Run lint + tests (pre-commit)"
+	@echo "  ci-lint          CI parity lint check"
+	@echo "  ci-unit          CI parity unit tests"
+	@echo "  ci-integration   CI parity integration tests"
+	@echo "  ci-enterprise    CI parity enterprise checks"
+	@echo "  ci-docs-sync     CI parity docs/template sync"
+	@echo "  ci-parity        Run all required CI parity checks"
 	@echo ""
 
 # ============================================================================
@@ -86,6 +93,31 @@ install:
 check: lint test
 	@echo ""
 	@echo "✅ All checks passed!"
+
+ci-lint: lint
+
+ci-unit:
+	@echo "Running CI parity unit tests..."
+	shellspec spec/unit spec/enterprise
+
+ci-integration:
+	@echo "Running CI parity integration tests..."
+	shellspec spec/integration/commands_spec.sh
+
+ci-enterprise:
+	@echo "Running CI parity enterprise checks..."
+	bash scripts/run-enterprise-ci.sh
+	bash scripts/verify-enterprise-tests.sh
+	bash scripts/collect-evidence.sh .ahs/reports/enterprise-ci-report.json platform-governance
+
+ci-docs-sync:
+	@echo "Running docs/template parity check..."
+	bash scripts/verify-docs-ci-sync.sh
+
+ci-parity:
+	@echo "Running CI parity check graph with runtime log..."
+	bash scripts/verify-ci-parity.sh
+	@echo "✅ CI parity checks passed"
 
 # ============================================================================
 # Docker Development Targets

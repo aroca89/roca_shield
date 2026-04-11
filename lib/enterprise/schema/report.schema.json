@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://automationhub.ai/schemas/enterprise-report.schema.json",
+  "title": "AutomationHub Shield Enterprise Overlay Report",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "run_id",
+    "mode",
+    "findings",
+    "severity_totals",
+    "blocking_decision",
+    "files_scanned",
+    "bypasses",
+    "evidence_refs",
+    "timing_ms"
+  ],
+  "properties": {
+    "schema_version": {"type": "string"},
+    "run_id": {"type": "string"},
+    "mode": {"type": "string", "enum": ["pre-commit", "ci"]},
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "severity", "file", "line", "message", "validator", "rule_ref"],
+        "properties": {
+          "id": {"type": "string"},
+          "severity": {"type": "string", "enum": ["CRITICAL", "WARNING", "SUGGESTION"]},
+          "file": {"type": "string"},
+          "line": {"type": "integer", "minimum": 0},
+          "message": {"type": "string"},
+          "validator": {"type": "string"},
+          "rule_ref": {"type": "string"}
+        }
+      }
+    },
+    "severity_totals": {
+      "type": "object",
+      "required": ["critical", "warning", "suggestion"],
+      "properties": {
+        "critical": {"type": "integer", "minimum": 0},
+        "warning": {"type": "integer", "minimum": 0},
+        "suggestion": {"type": "integer", "minimum": 0}
+      }
+    },
+    "blocking_decision": {"type": "string", "enum": ["success", "partial", "blocked", "bypassed"]},
+    "files_scanned": {"type": "integer", "minimum": 0},
+    "bypasses": {"type": "array"},
+    "evidence_refs": {
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "timing_ms": {
+      "type": "object",
+      "required": ["total", "validators", "io"],
+      "properties": {
+        "total": {"type": "integer", "minimum": 0},
+        "validators": {"type": "integer", "minimum": 0},
+        "io": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

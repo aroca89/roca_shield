@@ -1,0 +1,10 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ahs-enterprise-overlay
+        name: AutomationHub Shield (diff-only staged + enterprise overlay)
+        entry: ahs run
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
